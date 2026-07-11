@@ -94,12 +94,12 @@
 
 - 所有查询默认加 `WHERE deleted_at IS NULL`,已删除的行不展示。
 - `tasks` 云端与本地均**软删除**(置 `deleted_at`);`task_comments` 只追加不删除,故无软删除。物理清理留待后续(YAGNI,§10)。
-- **应用层级联软删除**:软删父任务时,应用同时把它的子任务 `deleted_at` 一并置为同一时间戳(数据库 FK 不带 `ON DELETE CASCADE`,因为软删除不触发级联)。评论只追加不删,父任务被软删后其评论自然随父任务一起从界面消失,无需单独处理。
+- **应用层级联软删除**:软删父任务时,应用同时把它的**所有后代子任务**(递归,因 `parent_id` 允许多层嵌套)的 `deleted_at` **与 `updated_at`** 一并置为同一时间戳,并标记 `sync_status = pending`——这样子任务的删除才能随上行/下行正常同步到其他设备(下行按 `updated_at` 拉取,若不 bump 会漏)。数据库 FK 不带 `ON DELETE CASCADE`(软删除不触发级联)。评论只追加不删,父任务被软删后其评论自然随父任务一起从界面消失,无需单独处理。
 
 ### RLS 策略
 
-- `tasks` 和 `task_comments` 各 4 条策略(select/insert/update/delete)。
-- 统一条件:`auth.uid() = user_id`。
+- `tasks`:4 条策略(select/insert/update/delete),统一条件 `auth.uid() = user_id`。
+- `task_comments`:因评论只追加,仅 select + insert 两条策略(不给 update/delete),统一条件 `auth.uid() = user_id`。
 - `task_comments` 冗余存 `user_id`,使 RLS 直接生效,无需 join `tasks` 验证归属。
 
 ### 派生查询
