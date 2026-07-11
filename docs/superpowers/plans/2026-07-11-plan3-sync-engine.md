@@ -4,7 +4,10 @@
 
 **Goal:** 让本地 Drift 库与 Supabase 云端双向同步:上行推送本地 `pending` 变更,下行拉取云端更新;`tasks` 用 `updated_at` 做最后写入胜出(LWW),软删除(`deleted_at`)作为普通更新随同步传播;`task_comments` 纯追加,按 `created_at` 只拉新。同步在 App 启动、网络恢复、手动下拉刷新时触发。
 
-**Architecture:** 新增 `SyncService`,依赖 `AppDatabase` 与 Supabase 客户端。上行:查本地 `sync_status='pending'` 的行,upsert 到云端(客户端写入的 `updated_at`/`deleted_at` 原样带上,服务端不覆盖——RLS 与表定义已保证无触发器),成功后本地置 `synced`。下行:记录上次同步水位(`last_pulled_at`,存 SharedPreferences),拉取云端 `updated_at > 水位` 的 tasks 与 `created_at > 水位` 的 comments,按 LWW 合并进本地。用 `connectivity_plus` 监听网络恢复。同步冲突与合并逻辑集中在 `SyncMerger`(纯函数,便于单测)。
+**Architecture:** 新增 `SyncService`,依赖 `AppDatabase` 与 Supabase 客户端。
+- **上行(LWW 安全)**:查本地 `sync_status='pending'` 的 tasks,经服务端 RPC `upsert_task_lww` 写入——该函数仅当传入 `updated_at` **严格晚于**云端现有行时才覆盖(`ON CONFLICT ... WHERE excluded.updated_at > tasks.updated_at`),避免"后推送者胜"覆盖掉别的设备更新的行造成永久分叉。comments 只追加,用普通 `insert`(重复则忽略冲突)。成功后本地置 `synced`。
+- **下行**:用**每表独立水位**(`tasks` 按 `updated_at`、`task_comments` 按 `created_at`,各存一个游标),避免两表共享一个水位时活跃的一方把游标推过另一方导致漏行。拉取 `> 水位` 的行,tasks 按 LWW 合并进本地,comments 存在即跳过。为容忍时钟偏差,下行用**带小重叠**的边界(见 Task 4/6)。
+- 用 `connectivity_plus` 监听网络恢复触发同步。LWW 合并决策集中在 `sync_merger.dart`(纯函数,便于单测)。
 
 **Tech Stack:** 计划1/2 基础上新增 supabase_flutter(已装)、connectivity_plus、shared_preferences。
 
@@ -37,6 +40,78 @@ Expected: `Got dependencies!`
 ```bash
 git add pubspec.yaml pubspec.lock
 git commit -m "chore: 添加 connectivity_plus/shared_preferences"
+```
+
+### Task 1b: 服务端 LWW upsert 函数(数据库迁移)
+
+上行若用无条件 `upsert`,会退化为"后推送者胜":一个设备用较旧的本地行覆盖掉另一个设备已推送的较新行,而下行又都判定各自本地更新→两端永久分叉、丢数据。需一个服务端函数,仅当传入 `updated_at` 严格晚于云端现有行时才覆盖。
+
+**Files:**
+- Create: `supabase/migrations/0002_upsert_task_lww.sql`
+
+- [ ] **Step 1: 编写迁移**
+
+创建 `supabase/migrations/0002_upsert_task_lww.sql`:
+
+```sql
+-- LWW 安全的任务 upsert:仅当传入 updated_at 严格晚于现有行时才覆盖。
+-- security invoker 使其在调用者 RLS 下执行(只能写自己的行)。
+create or replace function public.upsert_task_lww(
+  p_id uuid,
+  p_user_id uuid,
+  p_parent_id uuid,
+  p_title text,
+  p_notes text,
+  p_status text,
+  p_due_at timestamptz,
+  p_sort_order int,
+  p_created_at timestamptz,
+  p_updated_at timestamptz,
+  p_deleted_at timestamptz
+) returns void
+language sql
+security invoker
+as $$
+  insert into public.tasks as t (
+    id, user_id, parent_id, title, notes, status,
+    due_at, sort_order, created_at, updated_at, deleted_at
+  ) values (
+    p_id, p_user_id, p_parent_id, p_title, p_notes, p_status,
+    p_due_at, p_sort_order, p_created_at, p_updated_at, p_deleted_at
+  )
+  on conflict (id) do update set
+    parent_id = excluded.parent_id,
+    title = excluded.title,
+    notes = excluded.notes,
+    status = excluded.status,
+    due_at = excluded.due_at,
+    sort_order = excluded.sort_order,
+    updated_at = excluded.updated_at,
+    deleted_at = excluded.deleted_at
+  where excluded.updated_at > t.updated_at;
+$$;
+```
+
+- [ ] **Step 2: 在 Supabase 控制台执行**
+
+打开 Supabase Dashboard → 项目 `bjbfxxvgtiatstdytzzn` → SQL Editor → 粘贴上面脚本 → Run。
+Expected: Success,无报错。
+
+- [ ] **Step 3: 手动验证函数存在**
+
+在 SQL Editor 执行:
+
+```sql
+select proname from pg_proc where proname = 'upsert_task_lww';
+```
+
+Expected: 返回一行 `upsert_task_lww`。
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add supabase/migrations/0002_upsert_task_lww.sql
+git commit -m "feat(db): LWW 安全的 upsert_task_lww 函数"
 ```
 
 ### Task 2: 行 ↔ JSON 映射(与云端列名对齐)
@@ -268,7 +343,7 @@ git commit -m "feat(sync): LWW 合并决策纯函数"
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `test/sync_cursor_test.dart`:
+创建 `test/sync_cursor_test.dart`。水位按 key 区分(tasks / comments 各一),避免共享导致漏行:
 
 ```dart
 import 'package:flutter_test/flutter_test.dart';
@@ -278,14 +353,17 @@ import 'package:todolist/data/sync/sync_cursor.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('无水位时返回 epoch;写入后可读回', () async {
+  test('无水位时返回 epoch;不同 key 相互独立', () async {
     final c = SyncCursor();
-    final initial = await c.lastPulledAt();
-    expect(initial, DateTime.fromMillisecondsSinceEpoch(0, isUtc: true));
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    expect(await c.get('tasks'), epoch);
+    expect(await c.get('comments'), epoch);
 
     final ts = DateTime.utc(2026, 7, 11, 12);
-    await c.setLastPulledAt(ts);
-    expect(await c.lastPulledAt(), ts);
+    await c.set('tasks', ts);
+    expect(await c.get('tasks'), ts);
+    // comments 水位不受影响
+    expect(await c.get('comments'), epoch);
   });
 }
 ```
@@ -302,21 +380,22 @@ Expected: 编译失败。
 ```dart
 import 'package:shared_preferences/shared_preferences.dart';
 
+// 每表独立水位。key 形如 'sync_cursor_tasks' / 'sync_cursor_comments'。
 class SyncCursor {
-  static const _key = 'last_pulled_at';
+  String _prefKey(String name) => 'sync_cursor_$name';
 
-  Future<DateTime> lastPulledAt() async {
+  Future<DateTime> get(String name) async {
     final prefs = await SharedPreferences.getInstance();
-    final ms = prefs.getInt(_key);
+    final ms = prefs.getInt(_prefKey(name));
     if (ms == null) {
       return DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
     }
     return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
   }
 
-  Future<void> setLastPulledAt(DateTime ts) async {
+  Future<void> set(String name, DateTime ts) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key, ts.toUtc().millisecondsSinceEpoch);
+    await prefs.setInt(_prefKey(name), ts.toUtc().millisecondsSinceEpoch);
   }
 }
 ```
@@ -341,7 +420,29 @@ git commit -m "feat(sync): 同步水位持久化"
 
 - [ ] **Step 1: 追加失败测试**
 
-在 `test/task_repository_test.dart` 追加:
+在 `test/task_repository_test.dart` 顶部(`main()` 外)先定义一个构造远端 companion 的 helper,并确保文件已有 `import 'package:drift/drift.dart' show Value;` 与 `import 'package:todolist/data/local/app_database.dart';`:
+
+```dart
+TasksCompanion remoteTask({
+  required String id,
+  required String userId,
+  required String title,
+  required DateTime updatedAt,
+}) {
+  return TasksCompanion(
+    id: Value(id),
+    userId: Value(userId),
+    title: Value(title),
+    status: const Value('todo'),
+    sortOrder: const Value(0),
+    createdAt: Value(updatedAt),
+    updatedAt: Value(updatedAt),
+    syncStatus: const Value('synced'),
+  );
+}
+```
+
+在 `main()` 内追加:
 
 ```dart
   test('pendingTasks 返回所有 pending;markSynced 置 synced', () async {
@@ -368,13 +469,13 @@ git commit -m "feat(sync): 同步水位持久化"
     final local = (await repo.debugAllRows(uid)).firstWhere((t) => t.id == id);
 
     // 远端更旧 -> 不覆盖
-    await repo.upsertRemoteTask(TasksCompanionForTest.of(
+    await repo.upsertRemoteTask(remoteTask(
         id: id, userId: uid, title: '远端旧',
         updatedAt: local.updatedAt.subtract(const Duration(hours: 1))));
     expect((await repo.debugAllRows(uid)).firstWhere((t) => t.id == id).title, '本地');
 
     // 远端更新 -> 覆盖,且落库为 synced
-    await repo.upsertRemoteTask(TasksCompanionForTest.of(
+    await repo.upsertRemoteTask(remoteTask(
         id: id, userId: uid, title: '远端新',
         updatedAt: local.updatedAt.add(const Duration(hours: 1))));
     final merged = (await repo.debugAllRows(uid)).firstWhere((t) => t.id == id);
@@ -383,16 +484,16 @@ git commit -m "feat(sync): 同步水位持久化"
   });
 ```
 
-> 说明:`TasksCompanionForTest.of(...)` 是测试辅助构造器,在实现步骤里一并给出(放在 row_mapper 或测试内联)。若嫌复杂,可直接在测试里构造 `TasksCompanion`。下方实现步骤给出 `upsertRemoteTask(TasksCompanion)` 签名,测试改为直接传 `TasksCompanion(...)` 亦可。
+> 依赖:`debugAllRows`(计划2 Task 5 已实现)返回该用户**所有行含已软删**,故能按 id 取回被合并的行。
 
 - [ ] **Step 2: 运行确认失败**
 
 Run: `flutter test test/task_repository_test.dart`
-Expected: FAIL。
+Expected: FAIL(pendingTasks/upsertRemoteTask 等未定义)。
 
 - [ ] **Step 3: 实现 Repository 扩展**
 
-在 `TaskRepository` 追加(注意:测试中的 `TasksCompanionForTest.of` 简化为直接使用 `TasksCompanion`;实现只需下列方法):
+在 `TaskRepository` 追加:
 
 ```dart
   Future<List<Task>> pendingTasks() {
@@ -444,40 +545,12 @@ Expected: FAIL。
 
 并在文件顶部 `import 'sync/sync_merger.dart';`。
 
-> 关于测试里的 `TasksCompanionForTest.of`:实际实现无需该类。请把测试中的调用改写为直接构造 `TasksCompanion(id: Value(id), userId: Value(uid), title: Value('远端旧'), status: const Value('todo'), sortOrder: const Value(0), createdAt: Value(...), updatedAt: Value(...), syncStatus: const Value('synced'))`。为保持测试可读,可在测试文件顶部写一个本地 helper 函数 `TasksCompanion remoteTask({...})` 生成它。
-
-- [ ] **Step 4: 修订测试为直接构造 companion**
-
-把 Step 1 中 `TasksCompanionForTest.of(...)` 替换为测试文件内的 helper:
-
-```dart
-TasksCompanion remoteTask({
-  required String id,
-  required String userId,
-  required String title,
-  required DateTime updatedAt,
-}) {
-  return TasksCompanion(
-    id: Value(id),
-    userId: Value(userId),
-    title: Value(title),
-    status: const Value('todo'),
-    sortOrder: const Value(0),
-    createdAt: Value(updatedAt),
-    updatedAt: Value(updatedAt),
-    syncStatus: const Value('synced'),
-  );
-}
-```
-
-并把两处调用改为 `repo.upsertRemoteTask(remoteTask(id: id, userId: uid, title: '远端旧', updatedAt: ...))`。测试顶部需 `import 'package:drift/drift.dart' show Value;` 与 `import 'package:todolist/data/local/app_database.dart';`。
-
-- [ ] **Step 5: 运行确认通过**
+- [ ] **Step 4: 运行确认通过**
 
 Run: `flutter test test/task_repository_test.dart`
 Expected: PASS(全部)。
 
-- [ ] **Step 6: 提交**
+- [ ] **Step 5: 提交**
 
 ```bash
 git add lib/data/task_repository.dart test/task_repository_test.dart
@@ -491,7 +564,7 @@ git commit -m "feat(repo): 待推送查询、同步标记与 LWW 下行合并"
 
 - [ ] **Step 1: 实现 SyncService**
 
-创建 `lib/data/sync/sync_service.dart`。上行 upsert 到云端;下行拉 `updated_at > 水位` 的 tasks 与 `created_at > 水位` 的 comments;更新水位为本次拉到的最大时间戳。
+创建 `lib/data/sync/sync_service.dart`。上行:tasks 走 `upsert_task_lww` RPC(服务端仅当更新时间更晚才覆盖),comments 走普通 insert(只追加,遇已存在冲突忽略);下行:每表独立水位,tasks 拉 `updated_at > 水位`、comments 拉 `created_at > 水位`,拉完把该表水位推进到本次见到的最大时间戳**减去一个安全重叠**(容忍设备间时钟偏差,LWW/存在性检查保证重复应用幂等)。
 
 ```dart
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -514,6 +587,10 @@ class SyncService {
   final SyncCursor _cursor;
   bool _running = false;
 
+  // 下行水位安全重叠:回退窗口容忍时钟偏差,避免漏掉"时钟慢"设备写入的行。
+  // 重复拉取是幂等的(tasks 走 LWW,comments 走存在性检查)。
+  static const _overlap = Duration(minutes: 2);
+
   // 完整一轮:先上行再下行。并发保护,避免多个触发点叠加。
   Future<void> syncNow() async {
     if (_running) return;
@@ -527,53 +604,88 @@ class SyncService {
   }
 
   Future<void> _pushUp() async {
+    // tasks:经 RPC 条件 upsert,服务端保证 LWW(不会用旧行覆盖新行)
     final tasks = await _repo.pendingTasks();
     for (final t in tasks) {
-      await _client.from('tasks').upsert(taskToJson(t));
+      await _client.rpc('upsert_task_lww', params: {
+        'p_id': t.id,
+        'p_user_id': t.userId,
+        'p_parent_id': t.parentId,
+        'p_title': t.title,
+        'p_notes': t.notes,
+        'p_status': t.status,
+        'p_due_at': t.dueAt?.toUtc().toIso8601String(),
+        'p_sort_order': t.sortOrder,
+        'p_created_at': t.createdAt.toUtc().toIso8601String(),
+        'p_updated_at': t.updatedAt.toUtc().toIso8601String(),
+        'p_deleted_at': t.deletedAt?.toUtc().toIso8601String(),
+      });
       await _repo.markTaskSynced(t.id);
     }
+    // comments:只追加,用 insert。已存在(重试)则忽略唯一冲突。
     final comments = await _repo.pendingComments();
     for (final c in comments) {
-      await _client.from('task_comments').upsert(commentToJson(c));
+      try {
+        await _client.from('task_comments').insert(commentToJson(c));
+      } on PostgrestException catch (e) {
+        // 23505 = unique_violation:说明云端已有该评论(上次已插入成功),视为已同步
+        if (e.code != '23505') rethrow;
+      }
       await _repo.markCommentSynced(c.id);
     }
   }
 
   Future<void> _pullDown() async {
-    final since = await _cursor.lastPulledAt();
-    final sinceIso = since.toIso8601String();
-    DateTime maxSeen = since;
+    await _pullTasks();
+    await _pullComments();
+  }
 
-    final remoteTasks = await _client
+  Future<void> _pullTasks() async {
+    final since = await _cursor.get('tasks');
+    final remote = await _client
         .from('tasks')
         .select()
-        .gt('updated_at', sinceIso) as List<dynamic>;
-    for (final row in remoteTasks) {
+        .gt('updated_at', since.toIso8601String()) as List<dynamic>;
+    DateTime maxSeen = since;
+    for (final row in remote) {
       final json = row as Map<String, dynamic>;
       await _repo.upsertRemoteTask(taskFromJson(json));
       final u = DateTime.parse(json['updated_at'] as String).toUtc();
       if (u.isAfter(maxSeen)) maxSeen = u;
     }
+    if (maxSeen.isAfter(since)) {
+      // 推进水位但回退一个重叠窗口,避免漏掉时钟偏差的行
+      final next = maxSeen.subtract(_overlap);
+      if (next.isAfter(since)) await _cursor.set('tasks', next);
+    }
+  }
 
-    final remoteComments = await _client
+  Future<void> _pullComments() async {
+    final since = await _cursor.get('comments');
+    final remote = await _client
         .from('task_comments')
         .select()
-        .gt('created_at', sinceIso) as List<dynamic>;
-    for (final row in remoteComments) {
+        .gt('created_at', since.toIso8601String()) as List<dynamic>;
+    DateTime maxSeen = since;
+    for (final row in remote) {
       final json = row as Map<String, dynamic>;
       await _repo.upsertRemoteComment(commentFromJson(json));
       final u = DateTime.parse(json['created_at'] as String).toUtc();
       if (u.isAfter(maxSeen)) maxSeen = u;
     }
-
     if (maxSeen.isAfter(since)) {
-      await _cursor.setLastPulledAt(maxSeen);
+      final next = maxSeen.subtract(_overlap);
+      if (next.isAfter(since)) await _cursor.set('comments', next);
     }
   }
 }
 ```
 
-> 设计说明:RLS 保证 `select()` 只返回当前用户的行,无需在查询里再加 `user_id` 过滤。上行 upsert 也受 RLS 约束(只能写自己的行)。`updated_at`/`deleted_at` 由客户端 JSON 显式带入,云端表无触发器覆盖(计划1 已确认),LWW 成立。
+> 设计说明:
+> - RLS 保证 `select()` 只返回当前用户的行,无需再加 `user_id` 过滤。
+> - 上行 tasks 走 `upsert_task_lww`(计划 Task 1b 的服务端函数),避免无条件 upsert 的"后推送者胜"导致两端永久分叉丢数据。
+> - comments 表只有 select+insert RLS(计划1),故上行用 `insert` 而非 upsert;重试遇 `23505` 唯一冲突即视为已同步。
+> - 每表独立水位 + 安全重叠窗口,避免共享水位漏行和时钟偏差漏行;重复应用因 LWW/存在性检查而幂等。
 
 - [ ] **Step 2: 静态分析**
 

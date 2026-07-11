@@ -37,7 +37,9 @@ Expected: 打印版本号。
 ```bash
 supabase init
 ```
-Expected: 生成 `supabase/config.toml`(若 `supabase/migrations/` 已存在则保留)。
+Expected: 生成 `supabase/config.toml`。已存在的 `supabase/migrations/`(计划1 手写的 `0001_init.sql`、计划3 的 `0002_upsert_task_lww.sql`)会被保留。
+
+> 幂等说明:若之前已初始化过(`config.toml` 已存在),`supabase init` 会提示已初始化或询问是否覆盖——此时**不要覆盖**,保留现有 `config.toml` 即可,视为正常结果。
 
 - [ ] **Step 3: 关联云端项目**
 
@@ -286,14 +288,20 @@ class AiService {
         'breakdown-task',
         body: {'title': title, 'notes': notes ?? ''},
       );
+      // 2xx:res.data 是已解码的 Map,含 subtasks
       final data = res.data;
       if (data is Map<String, dynamic>) {
-        if (data.containsKey('error')) {
-          throw AiException(data['error'].toString());
-        }
         return parseSubtasks(data);
       }
       throw AiException('AI 返回格式异常,请重试或手动添加');
+    } on FunctionException catch (e) {
+      // supabase_flutter v2:非 2xx 会抛 FunctionException。
+      // e.details 是解码后的响应体,Edge Function 在此放了友好 error。
+      final details = e.details;
+      if (details is Map && details['error'] != null) {
+        throw AiException(details['error'].toString());
+      }
+      throw AiException('拆解失败,请重试或手动添加子任务');
     } on AiException {
       rethrow;
     } catch (_) {
@@ -302,6 +310,8 @@ class AiService {
   }
 }
 ```
+
+> 关键:`functions.invoke` 在服务端返回非 2xx 时**抛 `FunctionException`**(不是返回带 error 的 data)。Edge Function 的友好错误消息在 `FunctionException.details`(已解码的响应体)里,需从这里取出 `error` 字段展示给用户;否则用户只会看到通用兜底文案。`FunctionException` 由 `supabase_flutter` 导出。
 
 - [ ] **Step 4: 运行确认通过**
 

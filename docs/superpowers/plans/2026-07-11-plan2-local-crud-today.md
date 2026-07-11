@@ -834,6 +834,8 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/providers.dart';
+import '../data/local/app_database.dart';
+import '../data/task_repository.dart';
 import '../ui/widgets/task_tile.dart';
 import '../tasks/all_tasks_page.dart';
 import '../tasks/task_detail_page.dart';
@@ -875,7 +877,7 @@ class TodayPage extends ConsumerWidget {
   }
 
   Widget _section(BuildContext context, String title,
-      AsyncValue tasksAsync, repo) {
+      AsyncValue<List<Task>> tasksAsync, TaskRepository repo) {
     return tasksAsync.when(
       loading: () => const Padding(
         padding: EdgeInsets.all(16),
@@ -930,10 +932,9 @@ class TodayPage extends ConsumerWidget {
   await initializeDateFormatting('zh');
 ```
 
-- [ ] **Step 4: 静态分析**
+- [ ] **Step 4: 暂缓静态分析**
 
-Run: `flutter analyze`
-Expected: `No issues found!`
+不在此运行 `flutter analyze`。`today_page.dart` 导入了 `../tasks/all_tasks_page.dart`(Task 11 创建)与 `../tasks/task_detail_page.dart`(Task 12 创建),此刻两者都不存在,analyze 必然报未解析导入错误。全量 analyze 统一放到 Task 12 Step 3(全部页面就绪后)执行。
 
 - [ ] **Step 5: 提交**
 
@@ -1123,12 +1124,9 @@ class AllTasksPage extends ConsumerWidget {
 }
 ```
 
-- [ ] **Step 3: 静态分析**
+- [ ] **Step 3: 暂缓静态分析**
 
-Run: `flutter analyze`
-Expected: `No issues found!`(此时 TaskDetailPage 尚未创建会报错——本步骤依赖 Task 12,先创建占位或与 Task 12 一起分析)
-
-> 注:`task_detail_page.dart` 在 Task 12 创建。为让本 Task 独立通过 analyze,先在 Task 12 前不运行 analyze,或临时建一个最小占位 `TaskDetailPage`。推荐顺序:先做 Task 12 再回来对全部任务页做 analyze。此处提交可先跳过 analyze。
+同样不在此运行 analyze:`all_tasks_page.dart` 导入了 `task_detail_page.dart`(Task 12 创建)。全量 analyze 在 Task 12 Step 3 统一执行。
 
 - [ ] **Step 4: 提交**
 
