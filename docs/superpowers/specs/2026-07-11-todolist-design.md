@@ -70,9 +70,10 @@
 | `notes` | text (可空) | 任务初始描述 |
 | `status` | text | `todo` / `doing` / `done` / `cancelled` |
 | `due_at` | timestamptz (可空) | 截止时间 |
-| `sort_order` | int | 同级排序 |
+| `sort_order` | int | 同级排序。新建时取同级当前最大值 +1;拖动重排时改本地 `sort_order` 并按 LWW 同步 |
 | `created_at` | timestamptz | 默认 now() |
-| `updated_at` | timestamptz | 更新时间(触发器/客户端维护) |
+| `updated_at` | timestamptz | 编辑时间。**由客户端写入**,服务端同步 upsert 时不得覆盖(见 §7 LWW) |
+| `deleted_at` | timestamptz (可空) | 软删除墓碑。非空=已删除。删除时置为 now(),不物理删行(见 §7 删除同步) |
 
 ### task_comments 表
 
@@ -82,12 +83,18 @@
 | `task_id` | uuid (FK→tasks.id, ON DELETE CASCADE) | 所属任务 |
 | `user_id` | uuid (FK→auth.users) | 归属账号,RLS 隔离 |
 | `content` | text | 评论/追加信息内容 |
-| `created_at` | timestamptz | 追加时间,默认 now() |
+| `created_at` | timestamptz | 追加时间,默认 now()。评论**只追加不修改**,以此作为下行同步键 |
+| `deleted_at` | timestamptz (可空) | 软删除墓碑。删评论时置 now(),不物理删行 |
 
 ### 本地库额外字段(仅本地 Drift)
 
-- `updated_at`:本地改动时间戳(用于同步比较)
-- `sync_status`:`synced` / `pending`(有本地未同步改动) / `deleted`(本地已删待同步)
+- `sync_status`:`synced` / `pending`(有本地未同步改动,含新增/修改/软删除)
+- (`updated_at` 与 `deleted_at` 云端本地都有,复用同一字段做同步比较)
+
+### 派生查询与软删除
+
+- 所有查询默认加 `WHERE deleted_at IS NULL`,已删除的行不展示。
+- 云端与本地均**软删除**(置 `deleted_at`),物理清理留待后续(YAGNI,§10)。
 
 ### RLS 策略
 
@@ -161,7 +168,7 @@
 2. Flutter 带 anon key + 用户登录 token 调用 Supabase Edge Function,传任务标题 + 描述。
 3. Edge Function 用服务端存的 DeepSeek key 调 DeepSeek,提示词要求把大任务拆成 3–8 个可执行小步骤,返回 JSON 数组。
 4. Edge Function 校验返回是合法 JSON 数组,不合法则返回友好错误。
-5. Flutter 收到后**预览给用户**,用户可编辑/删减,确认后批量插入为子任务(先写本地库,再随同步上行)。
+5. Flutter 收到后**预览给用户**,用户可编辑/删减,确认后批量插入为子任务(初始 `status = todo`,`sort_order` 按返回顺序递增;先写本地库,再随同步上行)。
 
 关键点:AI 返回先确认再入库,不直接写。
 
@@ -174,15 +181,18 @@
 
 ### 同步逻辑
 
-- **上行**:把本地 `sync_status = pending` 的记录推到 Supabase;`deleted` 的执行远端删除。
-- **下行**:拉取 Supabase 上 `updated_at` 比本地新的记录。
+- **上行**:把本地 `sync_status = pending` 的记录 upsert 到 Supabase(含被软删除、即 `deleted_at` 非空的行)。上行时客户端一并写入自己的 `updated_at` / `deleted_at`,**服务端不得用触发器覆盖这两个时间戳**——否则记录的是同步时间而非编辑时间,会破坏 LWW。
+- **下行**:拉取 Supabase 上 `updated_at` 比本地记录新的行(`tasks`),以及本地没有的新评论(`task_comments`,按 `created_at` 判断)。因为用软删除,远端删除表现为 `deleted_at` 非空的一次普通更新,会随下行正常传播到其他设备——不会出现"删了但别的设备发现不了"的问题。
 - **触发时机**:App 启动、网络恢复、手动下拉刷新。
+- **同步键**:`tasks` 用 `updated_at`(可变,LWW);`task_comments` 只追加不修改,用 `created_at`(不参与 LWW)。
 
 ### 冲突处理:最后写入胜出(Last-Write-Wins)
 
-- 同一条记录两端都改过时,比较 `updated_at`,谁新用谁。
+- 同一条 `tasks` 记录两端都改过时,比较 `updated_at`,谁新用谁(删除也是一次带 `updated_at` 的更新,同样参与比较)。
 - 适用个人单人多设备场景,实现简单。
-- 已知代价:两台设备同时离线改同一条时,较早的改动会被覆盖丢失。字段级合并对个人工具不划算,故不做。
+- 已知代价:
+  - 两台设备同时离线改同一条时,较早的改动会被覆盖丢失。字段级合并对个人工具不划算,故不做。
+  - LWW 依赖设备时钟,设备间时钟偏差可能让"较新"判断不准。个人多设备场景可接受,不引入向量时钟等复杂方案。
 
 ## 8. 错误处理
 
@@ -206,4 +216,5 @@
 - 不做系统推送通知(APNs)/服务端定时任务——提醒改为 App 内每日汇总。
 - 不做字段级冲突合并——用 LWW。
 - 不做多人协作/共享任务——个人单人使用,多设备靠同步。
+- 不做软删除墓碑的物理清理/垃圾回收——首版保留墓碑行,量大后再议。
 - 不做 Android/Web——首版仅 iOS + macOS。
