@@ -65,7 +65,7 @@
 |------|------|------|
 | `id` | uuid (PK) | 主键,自动生成 |
 | `user_id` | uuid (FK→auth.users) | 归属账号,RLS 靠它隔离 |
-| `parent_id` | uuid (FK→tasks.id, 可空, ON DELETE CASCADE) | 空=顶级任务,非空=子任务 |
+| `parent_id` | uuid (FK→tasks.id, 可空) | 空=顶级任务,非空=子任务 |
 | `title` | text | 任务名称(不能为空) |
 | `notes` | text (可空) | 任务初始描述 |
 | `status` | text | `todo` / `doing` / `done` / `cancelled` |
@@ -80,21 +80,21 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | uuid (PK) | 主键 |
-| `task_id` | uuid (FK→tasks.id, ON DELETE CASCADE) | 所属任务 |
+| `task_id` | uuid (FK→tasks.id) | 所属任务 |
 | `user_id` | uuid (FK→auth.users) | 归属账号,RLS 隔离 |
 | `content` | text | 评论/追加信息内容 |
-| `created_at` | timestamptz | 追加时间,默认 now()。评论**只追加不修改**,以此作为下行同步键 |
-| `deleted_at` | timestamptz (可空) | 软删除墓碑。删评论时置 now(),不物理删行 |
+| `created_at` | timestamptz | 追加时间,默认 now()。评论**只追加、不修改、不单独删除**,以此作为下行同步键 |
 
 ### 本地库额外字段(仅本地 Drift)
 
 - `sync_status`:`synced` / `pending`(有本地未同步改动,含新增/修改/软删除)
-- (`updated_at` 与 `deleted_at` 云端本地都有,复用同一字段做同步比较)
+- `tasks` 的 `updated_at` 与 `deleted_at` 云端本地共用同一字段做同步比较;`task_comments` 只有 `created_at`,只追加不改。
 
 ### 派生查询与软删除
 
 - 所有查询默认加 `WHERE deleted_at IS NULL`,已删除的行不展示。
-- 云端与本地均**软删除**(置 `deleted_at`),物理清理留待后续(YAGNI,§10)。
+- `tasks` 云端与本地均**软删除**(置 `deleted_at`);`task_comments` 只追加不删除,故无软删除。物理清理留待后续(YAGNI,§10)。
+- **应用层级联软删除**:软删父任务时,应用同时把它的子任务 `deleted_at` 一并置为同一时间戳(数据库 FK 不带 `ON DELETE CASCADE`,因为软删除不触发级联)。评论只追加不删,父任务被软删后其评论自然随父任务一起从界面消失,无需单独处理。
 
 ### RLS 策略
 
@@ -182,7 +182,7 @@
 ### 同步逻辑
 
 - **上行**:把本地 `sync_status = pending` 的记录 upsert 到 Supabase(含被软删除、即 `deleted_at` 非空的行)。上行时客户端一并写入自己的 `updated_at` / `deleted_at`,**服务端不得用触发器覆盖这两个时间戳**——否则记录的是同步时间而非编辑时间,会破坏 LWW。
-- **下行**:拉取 Supabase 上 `updated_at` 比本地记录新的行(`tasks`),以及本地没有的新评论(`task_comments`,按 `created_at` 判断)。因为用软删除,远端删除表现为 `deleted_at` 非空的一次普通更新,会随下行正常传播到其他设备——不会出现"删了但别的设备发现不了"的问题。
+- **下行**:拉取 Supabase 上 `updated_at` 比本地记录新的 `tasks` 行(软删除表现为 `deleted_at` 非空的一次普通更新,会随下行正常传播到其他设备,不会出现"删了但别的设备发现不了"),以及本地没有的新 `task_comments`(按 `created_at`;评论只追加,无删除/修改,故无需下行更新)。
 - **触发时机**:App 启动、网络恢复、手动下拉刷新。
 - **同步键**:`tasks` 用 `updated_at`(可变,LWW);`task_comments` 只追加不修改,用 `created_at`(不参与 LWW)。
 
@@ -216,5 +216,5 @@
 - 不做系统推送通知(APNs)/服务端定时任务——提醒改为 App 内每日汇总。
 - 不做字段级冲突合并——用 LWW。
 - 不做多人协作/共享任务——个人单人使用,多设备靠同步。
-- 不做软删除墓碑的物理清理/垃圾回收——首版保留墓碑行,量大后再议。
+- 不做软删除墓碑的物理清理/垃圾回收——首版保留 `tasks` 墓碑行,量大后再议。
 - 不做 Android/Web——首版仅 iOS + macOS。
