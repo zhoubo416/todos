@@ -69,6 +69,8 @@ class TaskRepository {
     );
   }
 
+  // 全字段覆盖式更新(非部分补丁):title 传 null 时保持不变(标题必填,不可清空);
+  // notes / dueAt 按传入值写入,传 null 即清空。调用方应提供表单当前的完整字段。
   Future<void> updateTask(
     String id, {
     String? title,
@@ -90,9 +92,11 @@ class TaskRepository {
     final ts = DateTime.now();
     await _db.transaction(() async {
       final toDelete = <String>[];
+      final visited = <String>{};  // 防御性:即便 parent_id 出现环也不会死循环
       final queue = <String>[id];
       while (queue.isNotEmpty) {
         final current = queue.removeLast();
+        if (!visited.add(current)) continue;
         toDelete.add(current);
         final children = await (_db.select(_db.tasks)
               ..where((t) => t.parentId.equals(current) & t.deletedAt.isNull()))

@@ -1,3 +1,7 @@
+# Drift 代码生成配置。
+# store_date_time_values_as_text:把 DateTime 以 ISO-8601 文本存储(而非 Unix 秒),
+# 保留子秒精度,保证 updated_at 排序/LWW 同步正确。
+# 注意:单向选择——一旦有已发布的真实数据,不可再改回整数存储,否则会误读旧值。
 targets:
   $default:
     builders:
