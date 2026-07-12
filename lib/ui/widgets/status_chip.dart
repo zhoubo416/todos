@@ -7,34 +7,61 @@ const statusLabels = {
   'cancelled': '作废',
 };
 
-// 每个状态的色调
 const statusColors = {
-  'todo': Color(0xFFB0B0B0),
+  'todo': Color(0xFFCCCCCC),
   'doing': Color(0xFFF5A623),
   'done': Color(0xFF5EB896),
   'cancelled': Color(0xFFD9D9D9),
 };
 
-// 精致的小圆点组件(根据状态着色)
+// 列表中的状态圆圈——中空大圆环,明确可点
 class StatusDot extends StatelessWidget {
-  const StatusDot({super.key, required this.status, this.size = 10});
+  const StatusDot({super.key, required this.status, this.size = 24});
   final String status;
   final double size;
 
   @override
   Widget build(BuildContext context) {
+    final color = statusColors[status]!;
+    switch (status) {
+      case 'todo':
+        return _ring(color, size, null);
+      case 'doing':
+        return _ring(color, size, Icons.remove_rounded);
+      case 'done':
+        return _filled(color, size, Icons.check_rounded);
+      case 'cancelled':
+        return _ring(color, size, Icons.close_rounded);
+      default:
+        return _ring(color, size, null);
+    }
+  }
+
+  Widget _ring(Color color, double size, IconData? icon) {
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: statusColors[status],
         shape: BoxShape.circle,
+        border: Border.all(color: color, width: 2),
       ),
+      child: icon != null
+          ? Icon(icon, size: size * 0.55, color: color)
+          : null,
+    );
+  }
+
+  Widget _filled(Color color, double size, IconData icon) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      child: Icon(icon, size: size * 0.55, color: Colors.white),
     );
   }
 }
 
-// 点击圆点快速循环: todo -> doing -> done -> todo
+// 点击圆圈快速循环: todo -> doing -> done -> todo
 String nextCyclicStatus(String current) {
   switch (current) {
     case 'todo':
@@ -64,7 +91,7 @@ Future<String?> showStatusPicker(BuildContext context, String current) {
           children: statusLabels.entries.map((e) {
             final selected = e.key == current;
             return ListTile(
-              leading: StatusDot(status: e.key, size: 14),
+              leading: StatusDot(status: e.key, size: 28),
               title: Text(
                 e.value,
                 style: TextStyle(

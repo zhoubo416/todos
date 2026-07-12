@@ -39,7 +39,7 @@ class TaskTile extends StatelessWidget {
               children: [
                 GestureDetector(
                   onTap: () => onSetStatus(nextCyclicStatus(task.status)),
-                  child: StatusDot(status: task.status, size: 12),
+                  child: StatusDot(status: task.status),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
