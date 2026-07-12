@@ -51,4 +51,38 @@ class TaskRepository {
           ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
         .watch();
   }
+
+  Stream<List<Task>> subtasks(String parentId) {
+    return (_db.select(_db.tasks)
+          ..where((t) => t.parentId.equals(parentId) & t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+        .watch();
+  }
+
+  Future<void> updateStatus(String id, String status) async {
+    await (_db.update(_db.tasks)..where((t) => t.id.equals(id))).write(
+      TasksCompanion(
+        status: Value(status),
+        updatedAt: Value(DateTime.now()),
+        syncStatus: const Value('pending'),
+      ),
+    );
+  }
+
+  Future<void> updateTask(
+    String id, {
+    String? title,
+    String? notes,
+    DateTime? dueAt,
+  }) async {
+    await (_db.update(_db.tasks)..where((t) => t.id.equals(id))).write(
+      TasksCompanion(
+        title: title == null ? const Value.absent() : Value(title),
+        notes: Value(notes),
+        dueAt: Value(dueAt),
+        updatedAt: Value(DateTime.now()),
+        syncStatus: const Value('pending'),
+      ),
+    );
+  }
 }

@@ -25,4 +25,34 @@ void main() {
     expect(tasks.first.parentId, isNull);
     expect(id, isNotEmpty);
   });
+
+  test('子任务归属父任务,可查询', () async {
+    final pid = await repo.createTask(userId: uid, title: '大任务');
+    await repo.createTask(userId: uid, title: '子1', parentId: pid);
+    await repo.createTask(userId: uid, title: '子2', parentId: pid);
+    final subs = await repo.subtasks(pid).first;
+    expect(subs.length, 2);
+    final top = await repo.allTopLevel(uid).first;
+    expect(top.length, 1);
+  });
+
+  test('updateStatus 改状态并 bump updated_at + 置 pending', () async {
+    final id = await repo.createTask(userId: uid, title: 'x');
+    final before = (await repo.allTopLevel(uid).first).first;
+    await Future.delayed(const Duration(milliseconds: 5));
+    await repo.updateStatus(id, 'doing');
+    final after = (await repo.allTopLevel(uid).first).first;
+    expect(after.status, 'doing');
+    expect(after.syncStatus, 'pending');
+    expect(after.updatedAt.isAfter(before.updatedAt), isTrue);
+  });
+
+  test('updateTask 改标题/备注/截止', () async {
+    final id = await repo.createTask(userId: uid, title: 'old');
+    await repo.updateTask(id, title: 'new', notes: '备注', dueAt: DateTime(2026, 7, 12));
+    final t = (await repo.allTopLevel(uid).first).first;
+    expect(t.title, 'new');
+    expect(t.notes, '备注');
+    expect(t.dueAt, DateTime(2026, 7, 12));
+  });
 }
