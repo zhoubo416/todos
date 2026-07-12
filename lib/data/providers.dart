@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'local/app_database.dart';
+import 'sync/sync_service.dart';
 import 'task_repository.dart';
 
 final dbProvider = Provider<AppDatabase>((ref) {
@@ -47,4 +48,11 @@ final subtasksProvider =
 final commentsProvider =
     StreamProvider.autoDispose.family<List<TaskComment>, String>((ref, taskId) {
   return ref.watch(repoProvider).comments(taskId);
+});
+
+final syncServiceProvider = Provider<SyncService>((ref) {
+  return SyncService(
+    repo: ref.watch(repoProvider),
+    client: Supabase.instance.client,
+  );
 });

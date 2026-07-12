@@ -5,16 +5,30 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/providers.dart';
 import '../data/local/app_database.dart';
+import '../data/sync/sync_starter.dart';
 import '../data/task_repository.dart';
 import '../ui/widgets/task_tile.dart';
 import '../tasks/all_tasks_page.dart';
 import '../tasks/task_detail_page.dart';
 
-class TodayPage extends ConsumerWidget {
+class TodayPage extends ConsumerStatefulWidget {
   const TodayPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TodayPage> createState() => _TodayPageState();
+}
+
+class _TodayPageState extends ConsumerState<TodayPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SyncStarter(ref.read(syncServiceProvider)).start();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final today = ref.watch(todayTasksProvider);
     final doing = ref.watch(doingTasksProvider);
     final repo = ref.read(repoProvider);
@@ -45,11 +59,15 @@ class TodayPage extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView(
-        children: [
-          _section(context, '今日要完成', today, repo),
-          _section(context, '进行中', doing, repo),
-        ],
+      body: RefreshIndicator(
+        onRefresh: () => ref.read(syncServiceProvider).syncNow(),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            _section(context, '今日要完成', today, repo),
+            _section(context, '进行中', doing, repo),
+          ],
+        ),
       ),
     );
   }
