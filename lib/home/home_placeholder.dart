@@ -14,7 +14,16 @@ class HomePlaceholder extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: '登出',
-            onPressed: () => Supabase.instance.client.auth.signOut(),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await Supabase.instance.client.auth.signOut();
+                // 登出成功由 AuthGate 自动跳回登录页
+              } catch (_) {
+                messenger.showSnackBar(
+                    const SnackBar(content: Text('登出失败,请重试')));
+              }
+            },
           ),
         ],
       ),

@@ -32,7 +32,7 @@ class _LoginPageState extends State<LoginPage> {
       if (_isSignUp) {
         await auth.signUp(email: _email.text.trim(), password: _password.text);
         _snack('注册成功,请查收验证邮件后登录');
-        setState(() => _isSignUp = false);
+        if (mounted) setState(() => _isSignUp = false);
       } else {
         await auth.signInWithPassword(
             email: _email.text.trim(), password: _password.text);
