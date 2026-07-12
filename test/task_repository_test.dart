@@ -1,7 +1,26 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:todolist/data/local/app_database.dart';
 import 'package:todolist/data/task_repository.dart';
+
+TasksCompanion remoteTask({
+  required String id,
+  required String userId,
+  required String title,
+  required DateTime updatedAt,
+}) {
+  return TasksCompanion(
+    id: Value(id),
+    userId: Value(userId),
+    title: Value(title),
+    status: const Value('todo'),
+    sortOrder: const Value(0),
+    createdAt: Value(updatedAt),
+    updatedAt: Value(updatedAt),
+    syncStatus: const Value('synced'),
+  );
+}
 
 void main() {
   late AppDatabase db;
@@ -103,5 +122,43 @@ void main() {
     final list = await repo.doingTasks(uid).first;
     expect(list.length, 1);
     expect(list.first.id, a);
+  });
+
+  test('pendingTasks 返回所有 pending;markSynced 置 synced', () async {
+    final id = await repo.createTask(userId: uid, title: 'x'); // pending
+    final pending = await repo.pendingTasks();
+    expect(pending.any((t) => t.id == id), isTrue);
+
+    await repo.markTaskSynced(id);
+    final after = await repo.pendingTasks();
+    expect(after.any((t) => t.id == id), isFalse);
+  });
+
+  test('pendingComments 与 markCommentSynced', () async {
+    final tid = await repo.createTask(userId: uid, title: 't');
+    await repo.addComment(taskId: tid, userId: uid, content: 'c'); // pending
+    final pc = await repo.pendingComments();
+    expect(pc.length, 1);
+    await repo.markCommentSynced(pc.first.id);
+    expect((await repo.pendingComments()).isEmpty, isTrue);
+  });
+
+  test('upsertRemoteTask 按 LWW 决定是否覆盖本地', () async {
+    final id = await repo.createTask(userId: uid, title: '本地');
+    final local = (await repo.debugAllRows(uid)).firstWhere((t) => t.id == id);
+
+    // 远端更旧 -> 不覆盖
+    await repo.upsertRemoteTask(remoteTask(
+        id: id, userId: uid, title: '远端旧',
+        updatedAt: local.updatedAt.subtract(const Duration(hours: 1))));
+    expect((await repo.debugAllRows(uid)).firstWhere((t) => t.id == id).title, '本地');
+
+    // 远端更新 -> 覆盖,且落库为 synced
+    await repo.upsertRemoteTask(remoteTask(
+        id: id, userId: uid, title: '远端新',
+        updatedAt: local.updatedAt.add(const Duration(hours: 1))));
+    final merged = (await repo.debugAllRows(uid)).firstWhere((t) => t.id == id);
+    expect(merged.title, '远端新');
+    expect(merged.syncStatus, 'synced');
   });
 }

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import 'local/app_database.dart';
+import 'sync/sync_merger.dart';
 
 class TaskRepository {
   TaskRepository(this._db);
@@ -168,5 +169,49 @@ class TaskRepository {
   Stream<Task?> watchTask(String id) {
     return (_db.select(_db.tasks)..where((t) => t.id.equals(id)))
         .watchSingleOrNull();
+  }
+
+  Future<List<Task>> pendingTasks() {
+    return (_db.select(_db.tasks)
+          ..where((t) => t.syncStatus.equals('pending')))
+        .get();
+  }
+
+  Future<List<TaskComment>> pendingComments() {
+    return (_db.select(_db.taskComments)
+          ..where((c) => c.syncStatus.equals('pending')))
+        .get();
+  }
+
+  Future<void> markTaskSynced(String id) async {
+    await (_db.update(_db.tasks)..where((t) => t.id.equals(id)))
+        .write(const TasksCompanion(syncStatus: Value('synced')));
+  }
+
+  Future<void> markCommentSynced(String id) async {
+    await (_db.update(_db.taskComments)..where((c) => c.id.equals(id)))
+        .write(const TaskCommentsCompanion(syncStatus: Value('synced')));
+  }
+
+  Future<void> upsertRemoteTask(TasksCompanion remote) async {
+    final id = remote.id.value;
+    final existing = await (_db.select(_db.tasks)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    final accept = shouldAcceptRemote(
+      localUpdatedAt: existing?.updatedAt,
+      remoteUpdatedAt: remote.updatedAt.value,
+    );
+    if (!accept) return;
+    await _db.into(_db.tasks).insertOnConflictUpdate(remote);
+  }
+
+  Future<void> upsertRemoteComment(TaskCommentsCompanion remote) async {
+    final id = remote.id.value;
+    final existing = await (_db.select(_db.taskComments)
+          ..where((c) => c.id.equals(id)))
+        .getSingleOrNull();
+    if (existing != null) return;
+    await _db.into(_db.taskComments).insert(remote);
   }
 }
