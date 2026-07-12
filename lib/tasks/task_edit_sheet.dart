@@ -69,6 +69,7 @@ Future<TaskEditResult?> showTaskEditSheet(
                         context: ctx,
                         initialTime: TimeOfDay.fromDateTime(due ?? DateTime.now()),
                       );
+                      if (!ctx.mounted) return;
                       setState(() {
                         due = DateTime(d.year, d.month, d.day,
                             t?.hour ?? 0, t?.minute ?? 0);

@@ -40,6 +40,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
             icon: const Icon(Icons.delete_outline),
             tooltip: '删除',
             onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
@@ -56,8 +57,13 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                 ),
               );
               if (ok == true) {
-                await repo.softDeleteTask(widget.taskId);
-                if (context.mounted) Navigator.pop(context);
+                try {
+                  await repo.softDeleteTask(widget.taskId);
+                  if (context.mounted) Navigator.pop(context);
+                } catch (e) {
+                  messenger.showSnackBar(
+                      SnackBar(content: Text('删除失败: $e')));
+                }
               }
             },
           ),

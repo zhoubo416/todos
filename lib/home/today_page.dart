@@ -33,7 +33,15 @@ class TodayPage extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: '登出',
-            onPressed: () => Supabase.instance.client.auth.signOut(),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await Supabase.instance.client.auth.signOut();
+              } catch (_) {
+                messenger.showSnackBar(
+                    const SnackBar(content: Text('登出失败,请重试')));
+              }
+            },
           ),
         ],
       ),
