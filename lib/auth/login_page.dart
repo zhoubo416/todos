@@ -12,7 +12,6 @@ class _LoginPageState extends State<LoginPage> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
-  bool _isSignUp = false;
 
   @override
   void dispose() {
@@ -21,30 +20,50 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  // 单一入口:先登录,登录失败(凭证无效)就注册。邮箱验证已关,注册即登录。
   Future<void> _submit() async {
-    if (_email.text.trim().isEmpty || _password.text.isEmpty) {
+    final email = _email.text.trim();
+    final password = _password.text;
+    if (email.isEmpty || password.isEmpty) {
       _snack('请输入邮箱和密码');
       return;
     }
     setState(() => _loading = true);
+    final auth = Supabase.instance.client.auth;
     try {
-      final auth = Supabase.instance.client.auth;
-      if (_isSignUp) {
-        await auth.signUp(email: _email.text.trim(), password: _password.text);
-        _snack('注册成功,请查收验证邮件后登录');
-        if (mounted) setState(() => _isSignUp = false);
-      } else {
-        await auth.signInWithPassword(
-            email: _email.text.trim(), password: _password.text);
-        // 登录成功由 AuthGate 自动跳转
-      }
+      await auth.signInWithPassword(email: email, password: password);
+      // 登录成功,AuthGate 自动跳转
     } on AuthException catch (e) {
-      _snack(e.message);
-    } catch (e) {
+      if (e.message.toLowerCase().contains('invalid login credentials')) {
+        await _trySignUp(email, password);
+      } else {
+        _snack(_friendly(e));
+      }
+    } catch (_) {
       _snack('网络错误,请重试');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  // 登录失败(凭证无效)后尝试注册。注册成功即带 session 登录;
+  // 若邮箱已存在,说明刚才是密码错。
+  Future<void> _trySignUp(String email, String password) async {
+    final auth = Supabase.instance.client.auth;
+    try {
+      await auth.signUp(email: email, password: password);
+    } on AuthException catch (e) {
+      final msg = e.message.toLowerCase();
+      _snack(msg.contains('already') || msg.contains('registered')
+          ? '密码错误,请重试'
+          : _friendly(e));
+    }
+  }
+
+  String _friendly(AuthException e) {
+    final msg = e.message.toLowerCase();
+    if (msg.contains('rate limit')) return '操作过于频繁,请稍后再试';
+    return e.message;
   }
 
   void _snack(String msg) {
@@ -64,8 +83,12 @@ class _LoginPageState extends State<LoginPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(_isSignUp ? '注册' : '登录',
+                Text('登录 / 注册',
                     style: Theme.of(context).textTheme.headlineSmall),
+                const SizedBox(height: 8),
+                Text('输入邮箱和密码。新账号将自动注册并登录。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center),
                 const SizedBox(height: 24),
                 TextField(
                   controller: _email,
@@ -77,6 +100,7 @@ class _LoginPageState extends State<LoginPage> {
                 TextField(
                   controller: _password,
                   obscureText: true,
+                  onSubmitted: (_) => _loading ? null : _submit(),
                   decoration: const InputDecoration(
                       labelText: '密码', border: OutlineInputBorder()),
                 ),
@@ -90,14 +114,8 @@ class _LoginPageState extends State<LoginPage> {
                             height: 20,
                             width: 20,
                             child: CircularProgressIndicator(strokeWidth: 2))
-                        : Text(_isSignUp ? '注册' : '登录'),
+                        : const Text('登录 / 注册'),
                   ),
-                ),
-                TextButton(
-                  onPressed: _loading
-                      ? null
-                      : () => setState(() => _isSignUp = !_isSignUp),
-                  child: Text(_isSignUp ? '已有账号?去登录' : '没有账号?去注册'),
                 ),
               ],
             ),
