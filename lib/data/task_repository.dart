@@ -114,4 +114,55 @@ class TaskRepository {
   Future<List<Task>> debugAllRows(String userId) {
     return (_db.select(_db.tasks)..where((t) => t.userId.equals(userId))).get();
   }
+
+  Future<void> addComment({
+    required String taskId,
+    required String userId,
+    required String content,
+  }) async {
+    await _db.into(_db.taskComments).insert(TaskCommentsCompanion.insert(
+          id: _uuid.v4(),
+          taskId: taskId,
+          userId: userId,
+          content: content,
+          createdAt: DateTime.now(),
+        ));
+  }
+
+  Stream<List<TaskComment>> comments(String taskId) {
+    return (_db.select(_db.taskComments)
+          ..where((c) => c.taskId.equals(taskId))
+          ..orderBy([(c) => OrderingTerm.asc(c.createdAt)]))
+        .watch();
+  }
+
+  Stream<List<Task>> todayTasks(String userId) {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day);
+    final end = start.add(const Duration(days: 1));
+    return (_db.select(_db.tasks)
+          ..where((t) =>
+              t.userId.equals(userId) &
+              t.deletedAt.isNull() &
+              t.status.isIn(['todo', 'doing']) &
+              t.dueAt.isBiggerOrEqualValue(start) &
+              t.dueAt.isSmallerThanValue(end))
+          ..orderBy([(t) => OrderingTerm.asc(t.dueAt)]))
+        .watch();
+  }
+
+  Stream<List<Task>> doingTasks(String userId) {
+    return (_db.select(_db.tasks)
+          ..where((t) =>
+              t.userId.equals(userId) &
+              t.deletedAt.isNull() &
+              t.status.equals('doing'))
+          ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+        .watch();
+  }
+
+  Stream<Task?> watchTask(String id) {
+    return (_db.select(_db.tasks)..where((t) => t.id.equals(id)))
+        .watchSingleOrNull();
+  }
 }

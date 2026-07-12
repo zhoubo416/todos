@@ -72,4 +72,36 @@ void main() {
       expect(t.syncStatus, 'pending');
     }
   });
+
+  test('addComment 追加,按 created_at 升序返回', () async {
+    final id = await repo.createTask(userId: uid, title: 't');
+    await repo.addComment(taskId: id, userId: uid, content: '第一条');
+    await Future.delayed(const Duration(milliseconds: 5));
+    await repo.addComment(taskId: id, userId: uid, content: '第二条');
+    final list = await repo.comments(id).first;
+    expect(list.map((c) => c.content).toList(), ['第一条', '第二条']);
+  });
+
+  test('todayTasks 返回今日截止且状态 todo/doing 的任务', () async {
+    final today = DateTime.now();
+    final t1 = await repo.createTask(userId: uid, title: '今天todo', dueAt: today);
+    await repo.createTask(userId: uid, title: '无截止');
+    final tDone = await repo.createTask(userId: uid, title: '今天done', dueAt: today);
+    await repo.updateStatus(tDone, 'done');
+
+    final list = await repo.todayTasks(uid).first;
+    final ids = list.map((t) => t.id).toSet();
+    expect(ids.contains(t1), isTrue);
+    expect(ids.contains(tDone), isFalse);
+    expect(list.length, 1);
+  });
+
+  test('doingTasks 返回所有进行中', () async {
+    final a = await repo.createTask(userId: uid, title: 'a');
+    await repo.updateStatus(a, 'doing');
+    await repo.createTask(userId: uid, title: 'b');
+    final list = await repo.doingTasks(uid).first;
+    expect(list.length, 1);
+    expect(list.first.id, a);
+  });
 }
