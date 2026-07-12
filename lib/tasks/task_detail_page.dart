@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../data/providers.dart';
+import '../data/ai/ai_service.dart';
 import '../ui/widgets/status_chip.dart';
 import '../ui/widgets/task_tile.dart';
+import 'ai_breakdown_sheet.dart';
 import 'task_edit_sheet.dart';
 
 class TaskDetailPage extends ConsumerStatefulWidget {
@@ -128,6 +130,44 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                   Text('子任务',
                       style: Theme.of(context).textTheme.titleMedium),
                   const Spacer(),
+                  TextButton.icon(
+                    icon: const Icon(Icons.auto_awesome, size: 18),
+                    label: const Text('AI 拆解'),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      showDialog(
+                        context: context,
+                        barrierDismissible: false,
+                        builder: (_) => const Center(
+                            child: CircularProgressIndicator()),
+                      );
+                      try {
+                        final ai = AiService();
+                        final candidates = await ai.breakdown(
+                            title: task.title, notes: task.notes);
+                        if (context.mounted) Navigator.pop(context);
+                        if (!context.mounted) return;
+                        final chosen =
+                            await showAiBreakdownSheet(context, candidates);
+                        if (chosen != null) {
+                          for (final t in chosen) {
+                            await repo.createTask(
+                                userId: uid,
+                                title: t,
+                                parentId: task.id);
+                          }
+                        }
+                      } on AiException catch (e) {
+                        if (context.mounted) Navigator.pop(context);
+                        messenger.showSnackBar(
+                            SnackBar(content: Text(e.message)));
+                      } catch (_) {
+                        if (context.mounted) Navigator.pop(context);
+                        messenger.showSnackBar(const SnackBar(
+                            content: Text('拆解失败,请重试或手动添加')));
+                      }
+                    },
+                  ),
                   TextButton.icon(
                     icon: const Icon(Icons.add),
                     label: const Text('手动加'),

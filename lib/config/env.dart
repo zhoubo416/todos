@@ -5,4 +5,6 @@ class Env {
       dotenv.env['NEXT_PUBLIC_TODOSSUPABASE_URL']!;
   static String get supabasePublishableKey =>
       dotenv.env['NEXT_PUBLIC_TODOSSUPABASE_PUBLISHABLE_KEY']!;
+  static String get deepseekApiKey =>
+      dotenv.env['DEEP_SEEK_API']!;
 }
