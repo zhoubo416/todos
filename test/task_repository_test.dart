@@ -55,4 +55,21 @@ void main() {
     expect(t.notes, '备注');
     expect(t.dueAt, DateTime(2026, 7, 12));
   });
+
+  test('softDelete 递归软删所有后代并 bump updated_at', () async {
+    final pid = await repo.createTask(userId: uid, title: '父');
+    final cid = await repo.createTask(userId: uid, title: '子', parentId: pid);
+    await repo.createTask(userId: uid, title: '孙', parentId: cid);
+
+    await repo.softDeleteTask(pid);
+
+    expect((await repo.allTopLevel(uid).first), isEmpty);
+    expect((await repo.subtasks(pid).first), isEmpty);
+    final all = await repo.debugAllRows(uid);
+    expect(all.length, 3);
+    for (final t in all) {
+      expect(t.deletedAt, isNotNull);
+      expect(t.syncStatus, 'pending');
+    }
+  });
 }

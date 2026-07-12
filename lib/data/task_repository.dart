@@ -85,4 +85,33 @@ class TaskRepository {
       ),
     );
   }
+
+  Future<void> softDeleteTask(String id) async {
+    final ts = DateTime.now();
+    await _db.transaction(() async {
+      final toDelete = <String>[];
+      final queue = <String>[id];
+      while (queue.isNotEmpty) {
+        final current = queue.removeLast();
+        toDelete.add(current);
+        final children = await (_db.select(_db.tasks)
+              ..where((t) => t.parentId.equals(current) & t.deletedAt.isNull()))
+            .get();
+        queue.addAll(children.map((c) => c.id));
+      }
+      for (final tid in toDelete) {
+        await (_db.update(_db.tasks)..where((t) => t.id.equals(tid))).write(
+          TasksCompanion(
+            deletedAt: Value(ts),
+            updatedAt: Value(ts),
+            syncStatus: const Value('pending'),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<List<Task>> debugAllRows(String userId) {
+    return (_db.select(_db.tasks)..where((t) => t.userId.equals(userId))).get();
+  }
 }
