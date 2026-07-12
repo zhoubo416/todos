@@ -29,6 +29,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
 
   @override
   Widget build(BuildContext context) {
+    final todo = ref.watch(todoTasksProvider);
     final today = ref.watch(todayTasksProvider);
     final doing = ref.watch(doingTasksProvider);
     final repo = ref.read(repoProvider);
@@ -64,6 +65,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
+            _section(context, '未开始', todo, repo),
             _section(context, '今日要完成', today, repo),
             _section(context, '进行中', doing, repo),
           ],

@@ -30,6 +30,11 @@ final doingTasksProvider = StreamProvider.autoDispose((ref) {
   return ref.watch(repoProvider).doingTasks(uid);
 });
 
+final todoTasksProvider = StreamProvider.autoDispose((ref) {
+  final uid = ref.watch(currentUserIdProvider);
+  return ref.watch(repoProvider).todoTasks(uid);
+});
+
 final topLevelTasksProvider = StreamProvider.autoDispose((ref) {
   final uid = ref.watch(currentUserIdProvider);
   return ref.watch(repoProvider).allTopLevel(uid);

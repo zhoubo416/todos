@@ -166,6 +166,16 @@ class TaskRepository {
         .watch();
   }
 
+  Stream<List<Task>> todoTasks(String userId) {
+    return (_db.select(_db.tasks)
+          ..where((t) =>
+              t.userId.equals(userId) &
+              t.deletedAt.isNull() &
+              t.status.equals('todo'))
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .watch();
+  }
+
   Stream<Task?> watchTask(String id) {
     return (_db.select(_db.tasks)..where((t) => t.id.equals(id)))
         .watchSingleOrNull();
