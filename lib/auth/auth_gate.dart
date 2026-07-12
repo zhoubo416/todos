@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'login_page.dart';
-import '../home/home_placeholder.dart';
+import '../home/today_page.dart';
 
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
@@ -19,7 +19,7 @@ class AuthGate extends StatelessWidget {
         }
         final session = Supabase.instance.client.auth.currentSession;
         if (session != null) {
-          return const HomePlaceholder();
+          return const TodayPage();
         }
         return const LoginPage();
       },
