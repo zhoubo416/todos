@@ -33,20 +33,38 @@ class _TodayPageState extends ConsumerState<TodayPage> {
     final today = ref.watch(todayTasksProvider);
     final doing = ref.watch(doingTasksProvider);
     final repo = ref.read(repoProvider);
-    final dateStr = DateFormat('yyyy-MM-dd EEEE', 'zh').format(DateTime.now());
+    final now = DateTime.now();
+    final dateStr = DateFormat('M月d日 EEEE', 'zh').format(now);
+    final weekday = now.weekday;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('今天 · $dateStr'),
+        title: Row(
+          children: [
+            Text(dateStr),
+            if (weekday == 6 || weekday == 7) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF3E0),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text('周末', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ],
+        ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.list_alt),
+            icon: const Icon(Icons.list_alt_rounded),
             tooltip: '全部任务',
             onPressed: () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const AllTasksPage())),
           ),
           IconButton(
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
             tooltip: '登出',
             onPressed: () async {
               final messenger = ScaffoldMessenger.of(context);
@@ -61,13 +79,22 @@ class _TodayPageState extends ConsumerState<TodayPage> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(syncServiceProvider).syncNow(),
+        onRefresh: () async {
+          await ref.read(syncServiceProvider).syncNow();
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                  content: Text('同步完成'), duration: Duration(seconds: 1)),
+            );
+          }
+        },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(top: 8, bottom: 32),
           children: [
-            _section(context, '未开始', todo, repo),
             _section(context, '今日要完成', today, repo),
             _section(context, '进行中', doing, repo),
+            _section(context, '未开始', todo, repo),
           ],
         ),
       ),
@@ -78,26 +105,62 @@ class _TodayPageState extends ConsumerState<TodayPage> {
       AsyncValue<List<Task>> tasksAsync, TaskRepository repo) {
     return tasksAsync.when(
       loading: () => const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(child: CircularProgressIndicator()),
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+            child: SizedBox(
+                height: 18,
+                width: 18,
+                child: CircularProgressIndicator(strokeWidth: 2))),
       ),
       error: (e, _) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text('加载失败:$e'),
+        padding: const EdgeInsets.all(20),
+        child: Text('加载失败', style: TextStyle(color: Colors.grey.shade400)),
       ),
       data: (tasks) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text('$title (${tasks.length})',
-                  style: Theme.of(context).textTheme.titleMedium),
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
+              child: Row(
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: tasks.isEmpty
+                          ? Colors.grey.shade100
+                          : const Color(0xFFF0EDE8),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${tasks.length}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: tasks.isEmpty
+                            ? Colors.grey.shade400
+                            : Colors.grey.shade600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text('暂无', style: TextStyle(color: Colors.grey)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Text(
+                  '暂无',
+                  style: TextStyle(
+                      fontSize: 13, color: Colors.grey.shade400, height: 1.5),
+                ),
               )
             else
               ...tasks.map((t) => TaskTile(
@@ -108,6 +171,7 @@ class _TodayPageState extends ConsumerState<TodayPage> {
                             builder: (_) => TaskDetailPage(taskId: t.id))),
                     onSetStatus: (s) => repo.updateStatus(t.id, s),
                   )),
+            const SizedBox(height: 4),
           ],
         );
       },

@@ -106,7 +106,7 @@ class _TaskDetailPageState extends ConsumerState<TaskDetailPage> {
                   const Text('状态:'),
                   const SizedBox(width: 8),
                   ActionChip(
-                    avatar: Icon(statusIcons[task.status], size: 18),
+                    avatar: StatusDot(status: task.status, size: 10),
                     label: Text(statusLabels[task.status]!),
                     onPressed: () async {
                       final s = await showStatusPicker(context, task.status);

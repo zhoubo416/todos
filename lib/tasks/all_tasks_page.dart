@@ -28,13 +28,34 @@ class AllTasksPage extends ConsumerWidget {
         child: const Icon(Icons.add),
       ),
       body: tasksAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('加载失败:$e')),
+        loading: () => const Center(
+            child:
+                SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+        error: (e, _) => Center(
+            child: Text('加载失败',
+                style: TextStyle(color: Colors.grey.shade400))),
         data: (tasks) {
           if (tasks.isEmpty) {
-            return const Center(child: Text('还没有任务,点右下角 + 新建'));
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.inbox_rounded,
+                      size: 48, color: Colors.grey.shade300),
+                  const SizedBox(height: 12),
+                  Text('还没有任务',
+                      style: TextStyle(
+                          color: Colors.grey.shade400, fontSize: 15)),
+                  const SizedBox(height: 4),
+                  Text('点右下角 + 新建',
+                      style: TextStyle(
+                          color: Colors.grey.shade300, fontSize: 13)),
+                ],
+              ),
+            );
           }
           return ListView(
+            padding: const EdgeInsets.only(top: 8, bottom: 80),
             children: tasks
                 .map((t) => TaskTile(
                       task: t,

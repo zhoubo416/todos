@@ -17,52 +17,107 @@ class TaskTile extends StatelessWidget {
   final VoidCallback onTap;
   final void Function(String status) onSetStatus;
 
-  String? _dueLabel() {
-    if (task.dueAt == null) return null;
-    return DateFormat('MM-dd HH:mm').format(task.dueAt!);
-  }
+  static final _dateFmt = DateFormat('M/d  HH:mm');
+
+  bool get _isDoneOrCancelled =>
+      task.status == 'done' || task.status == 'cancelled';
 
   @override
   Widget build(BuildContext context) {
-    final due = _dueLabel();
-    final tile = ListTile(
-      leading: IconButton(
-        icon: Icon(statusIcons[task.status]),
-        tooltip: statusLabels[task.status],
-        onPressed: () => onSetStatus(nextCyclicStatus(task.status)),
+    final cs = Theme.of(context).colorScheme;
+    final card = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+            child: Row(
+              children: [
+                GestureDetector(
+                  onTap: () => onSetStatus(nextCyclicStatus(task.status)),
+                  child: StatusDot(status: task.status, size: 12),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface,
+                          decoration: _isDoneOrCancelled
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      if (task.dueAt != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _dateFmt.format(task.dueAt!),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.outlineVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () async {
+                    final s = await showStatusPicker(context, task.status);
+                    if (s != null) onSetStatus(s);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      statusLabels[task.status]!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: statusColors[task.status],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      title: Text(
-        task.title,
-        style: task.status == 'done' || task.status == 'cancelled'
-            ? const TextStyle(decoration: TextDecoration.lineThrough)
-            : null,
-      ),
-      subtitle: due == null ? null : Text('截止 $due'),
-      trailing: IconButton(
-        icon: const Icon(Icons.more_horiz),
-        onPressed: () async {
-          final s = await showStatusPicker(context, task.status);
-          if (s != null) onSetStatus(s);
-        },
-      ),
-      onTap: onTap,
     );
 
-    // iOS: 滑动手势。右滑=完成,左滑=打开四态选择
     if (Platform.isIOS) {
       return Dismissible(
         key: ValueKey('swipe-${task.id}'),
         background: Container(
-          color: Colors.green,
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+          decoration: BoxDecoration(
+            color: statusColors['done']!,
+            borderRadius: BorderRadius.circular(14),
+          ),
           alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.only(left: 20),
-          child: const Icon(Icons.check, color: Colors.white),
+          padding: const EdgeInsets.only(left: 24),
+          child:
+              const Icon(Icons.check_rounded, color: Colors.white, size: 24),
         ),
         secondaryBackground: Container(
-          color: Colors.blueGrey,
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+          decoration: BoxDecoration(
+            color: statusColors['doing']!,
+            borderRadius: BorderRadius.circular(14),
+          ),
           alignment: Alignment.centerRight,
-          padding: const EdgeInsets.only(right: 20),
-          child: const Icon(Icons.tune, color: Colors.white),
+          padding: const EdgeInsets.only(right: 24),
+          child:
+              const Icon(Icons.tune_rounded, color: Colors.white, size: 24),
         ),
         confirmDismiss: (direction) async {
           if (direction == DismissDirection.startToEnd) {
@@ -71,11 +126,11 @@ class TaskTile extends StatelessWidget {
             final s = await showStatusPicker(context, task.status);
             if (s != null) onSetStatus(s);
           }
-          return false; // 不真正移除,只触发状态变更
+          return false;
         },
-        child: tile,
+        child: card,
       );
     }
-    return tile;
+    return card;
   }
 }
