@@ -32,7 +32,7 @@ class MyApp extends StatelessWidget {
     );
 
     return MaterialApp(
-      title: '任务待办',
+      title: 'todos',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
