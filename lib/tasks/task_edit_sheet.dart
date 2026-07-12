@@ -64,6 +64,7 @@ Future<TaskEditResult?> showTaskEditSheet(
                         lastDate: DateTime(2100),
                       );
                       if (d == null) return;
+                      if (!ctx.mounted) return;
                       final t = await showTimePicker(
                         context: ctx,
                         initialTime: TimeOfDay.fromDateTime(due ?? DateTime.now()),
