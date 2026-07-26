@@ -10,6 +10,8 @@ import '../data/task_repository.dart';
 import '../ui/widgets/task_tile.dart';
 import '../tasks/all_tasks_page.dart';
 import '../tasks/task_detail_page.dart';
+import '../tasks/task_edit_sheet.dart';
+import '../auth/settings_page.dart';
 
 class TodayPage extends ConsumerStatefulWidget {
   const TodayPage({super.key});
@@ -64,6 +66,15 @@ class _TodayPageState extends ConsumerState<TodayPage> {
                 MaterialPageRoute(builder: (_) => const AllTasksPage())),
           ),
           IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: '设置',
+            onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) =>
+                        SettingsPage(database: ref.read(dbProvider)))),
+          ),
+          IconButton(
             icon: const Icon(Icons.logout_rounded),
             tooltip: '登出',
             onPressed: () async {
@@ -97,6 +108,17 @@ class _TodayPageState extends ConsumerState<TodayPage> {
             _section(context, '未开始', todo, repo),
           ],
         ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () async {
+          final uid = ref.read(currentUserIdProvider);
+          final r = await showTaskEditSheet(context);
+          if (r != null) {
+            await repo.createTask(
+                userId: uid, title: r.title, notes: r.notes, dueAt: r.dueAt);
+          }
+        },
+        child: const Icon(Icons.add),
       ),
     );
   }
